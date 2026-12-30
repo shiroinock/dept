@@ -4,6 +4,7 @@ use anyhow::{Result, anyhow, bail};
 use serde::{Serialize, de::DeserializeOwned};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
+use ureq::tls::{Certificate, RootCerts, TlsConfig};
 
 const MAX_ATTEMPTS: u32 = 5;
 
@@ -14,9 +15,23 @@ pub struct Fetcher {
     offline: bool,
 }
 
+fn root_certs(certs: Vec<Certificate<'static>>) -> RootCerts {
+    if certs.is_empty() {
+        RootCerts::WebPki
+    } else {
+        RootCerts::from(certs)
+    }
+}
+
 impl Fetcher {
     pub fn new(cache_dir: Option<PathBuf>, ttl: Duration, offline: bool) -> Self {
+        let certs = rustls_native_certs::load_native_certs()
+            .certs
+            .iter()
+            .map(|cert| Certificate::from_der(cert).to_owned())
+            .collect();
         let agent = ureq::Agent::config_builder()
+            .tls_config(TlsConfig::builder().root_certs(root_certs(certs)).build())
             .timeout_global(Some(Duration::from_secs(60)))
             .http_status_as_error(false)
             .user_agent(concat!("dept/", env!("CARGO_PKG_VERSION")))
@@ -163,6 +178,21 @@ pub fn default_cache_dir() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uses_the_system_roots_when_there_are_some() {
+        let roots = root_certs(vec![Certificate::from_der(b"root")]);
+        let RootCerts::Specific(certs) = roots else {
+            panic!("OS の証明書が選ばれていません");
+        };
+        assert_eq!(certs.len(), 1);
+        assert_eq!(certs[0].der(), b"root");
+    }
+
+    #[test]
+    fn falls_back_to_the_bundled_roots_when_the_system_has_none() {
+        assert!(matches!(root_certs(vec![]), RootCerts::WebPki));
+    }
 
     #[test]
     fn encodes_scoped_names() {
