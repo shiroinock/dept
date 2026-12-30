@@ -1,8 +1,10 @@
 mod badge;
 mod crates_io;
+mod discover;
 mod fetch;
 mod lockfile;
 mod npm;
+mod recursive;
 mod registry;
 mod report;
 mod score;
@@ -11,7 +13,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use semver::Version;
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -35,6 +37,15 @@ struct Cli {
     #[arg(default_value = ".")]
     path: PathBuf,
 
+    /// ディレクトリの下にあるロックファイルを全部見つけて、1 つずつ点数にする。
+    /// git のリポジトリなら、git で管理しているファイルだけを見る
+    #[arg(long)]
+    recursive: bool,
+
+    /// --recursive で外すロックファイル(渡したディレクトリからの相対パスの glob。何度でも書ける)
+    #[arg(long, value_name = "GLOB", requires = "recursive")]
+    exclude: Vec<glob::Pattern>,
+
     /// 重み(MAJOR,MINOR,PATCH)
     #[arg(long, default_value = "30,3,1")]
     weights: Weights,
@@ -55,7 +66,7 @@ struct Cli {
     #[arg(long)]
     top: Option<usize>,
 
-    /// 合計スコアがこの値を超えたら終了コード 2 で終わる
+    /// 合計スコアがこの値を超えたら終了コード 2 で終わる。--recursive では、どれか 1 つのツールチェーンの合計で見る
     #[arg(long, value_name = "N")]
     fail_over: Option<u64>,
 
@@ -157,6 +168,9 @@ fn main() -> ExitCode {
 
 fn run() -> Result<ExitCode> {
     let cli = Cli::parse();
+    if cli.recursive {
+        return recursive::run(&cli);
+    }
     let lock = lockfile::read(&cli.path)?;
     for w in &lock.warnings {
         eprintln!("warning: {w}");
@@ -176,12 +190,11 @@ fn run() -> Result<ExitCode> {
             }],
             cli.badge_colors,
         );
-        std::fs::write(path, svg).with_context(|| format!("{} に書けません", path.display()))?;
+        write(path, &svg)?;
     }
 
     if let Some(path) = &cli.report {
-        std::fs::write(path, report::markdown(&report))
-            .with_context(|| format!("{} に書けません", path.display()))?;
+        write(path, &report::markdown(&report))?;
     }
 
     if cli.json {
@@ -200,6 +213,10 @@ fn run() -> Result<ExitCode> {
         }
         _ => ExitCode::SUCCESS,
     })
+}
+
+fn write(path: &Path, text: &str) -> Result<()> {
+    std::fs::write(path, text).with_context(|| format!("{} に書けません", path.display()))
 }
 
 /// 1 つのロックファイルの直接依存を、レジストリと比べて点数にする。

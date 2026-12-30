@@ -91,6 +91,16 @@ pub fn parse(text: &str) -> Result<(Vec<DirectDep>, Vec<String>)> {
     Ok((deps, warnings))
 }
 
+/// `importers` の各パッケージの、ロックファイルからの相対パス。
+pub fn importers(text: &str) -> Result<Vec<String>> {
+    Ok(YamlLoader::load_from_str(text)?
+        .iter()
+        .filter_map(|doc| doc["importers"].as_hash())
+        .flat_map(|h| h.keys())
+        .filter_map(|k| k.as_str().map(String::from))
+        .collect())
+}
+
 #[derive(Debug, PartialEq)]
 enum Resolved {
     Registry {

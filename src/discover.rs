@@ -1,0 +1,163 @@
+//! ディレクトリの下にあるロックファイルを探す(`--recursive`)。
+//!
+//! git のリポジトリなら、git で管理しているファイルだけを見る。git が無いかリポジトリでなければ
+//! ディレクトリをたどる。どちらでもシンボリックリンクはたどらない。
+
+use anyhow::{Context, Result, bail};
+use glob::{MatchOptions, Pattern};
+use std::collections::BTreeSet;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::lockfile::Format;
+
+/// たどるときに中を見ないディレクトリ
+const SKIP_DIRS: [&str; 3] = ["node_modules", "target", ".git"];
+
+/// `*` と `?` は `/` に当たらない(`**` は当たる)
+const GLOB: MatchOptions = MatchOptions {
+    case_sensitive: true,
+    require_literal_separator: true,
+    require_literal_leading_dot: false,
+};
+
+#[derive(Default)]
+pub struct Found {
+    /// `dir` からの相対パス
+    pub lockfiles: Vec<PathBuf>,
+    pub warnings: Vec<String>,
+}
+
+/// `dir` の下のロックファイルのうち、`exclude` に当たらないもの。
+pub fn lockfiles(dir: &Path, exclude: &[Pattern]) -> Result<Found> {
+    if !dir.is_dir() {
+        bail!(
+            "--recursive にはディレクトリを渡してください: {}",
+            dir.display()
+        );
+    }
+    let mut warnings = Vec::new();
+    let tracked = tracked(dir)?;
+    let all = match &tracked {
+        Some(files) => files.clone(),
+        None => {
+            let mut files = BTreeSet::new();
+            walk(dir, Path::new(""), &mut files, &mut warnings)?;
+            files
+        }
+    };
+
+    for pattern in exclude {
+        if !all.iter().any(|p| pattern.matches_path_with(p, GLOB)) {
+            warnings.push(format!(
+                "--exclude {pattern} に当たるロックファイルがありません"
+            ));
+        }
+    }
+    let any = !all.is_empty();
+    let lockfiles: Vec<_> = all
+        .into_iter()
+        .filter(|p| !exclude.iter().any(|e| e.matches_path_with(p, GLOB)))
+        .collect();
+    if lockfiles.is_empty() {
+        let why = if any {
+            "(見つかったものは、すべて --exclude で外れました)"
+        } else if tracked.is_some() {
+            "(git で管理しているファイルだけを見ています)"
+        } else {
+            ""
+        };
+        bail!(
+            "{} の下に対応するロックファイルがありません{why}。対応しているファイル:{}",
+            dir.display(),
+            Format::ALL.map(|(_, n)| n).join(", ")
+        );
+    }
+    Ok(Found {
+        lockfiles,
+        warnings,
+    })
+}
+
+fn is_lockfile(path: &Path) -> bool {
+    Format::ALL
+        .iter()
+        .any(|(_, name)| path.file_name().is_some_and(|n| n == *name))
+}
+
+/// git で管理しているロックファイル。git が無いか、リポジトリでなければ None。
+fn tracked(dir: &Path) -> Result<Option<BTreeSet<PathBuf>>> {
+    let output = Command::new("git")
+        // 調べるだけのリポジトリの設定から、コマンドを動かさせない
+        .args(["-c", "core.fsmonitor=false"])
+        .arg("-C")
+        .arg(dir)
+        .args(["ls-files", "-z"])
+        // エラーの文を見分けるので、翻訳させない
+        .env("LC_ALL", "C")
+        .output();
+    let output = match output {
+        Ok(o) => o,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).context("git を動かせませんでした"),
+    };
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.contains("not a git repository") {
+            return Ok(None);
+        }
+        // 持ち主が違うリポジトリなど。管理していないファイルまで読まないよう、たどらずに止める
+        bail!("git ls-files が失敗しました: {}", stderr.trim());
+    }
+    Ok(Some(
+        String::from_utf8_lossy(&output.stdout)
+            .split('\0')
+            .map(PathBuf::from)
+            // 消したファイル、シンボリックリンク、サブモジュールは除く
+            .filter(|p| {
+                is_lockfile(p)
+                    && dir
+                        .join(p)
+                        .symlink_metadata()
+                        .is_ok_and(|m| m.file_type().is_file())
+            })
+            .collect(),
+    ))
+}
+
+/// `root` の下の `rel` をたどる。
+fn walk(
+    root: &Path,
+    rel: &Path,
+    files: &mut BTreeSet<PathBuf>,
+    warnings: &mut Vec<String>,
+) -> Result<()> {
+    let dir = root.join(rel);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        // 途中に読めないディレクトリがあっても、ほかは調べる
+        Err(e) if !rel.as_os_str().is_empty() => {
+            warnings.push(format!("{} を読めませんでした: {e}", rel.display()));
+            return Ok(());
+        }
+        Err(e) => return Err(e).with_context(|| format!("{} を読めませんでした", dir.display())),
+    };
+    for entry in entries {
+        let entry = entry.with_context(|| format!("{} を読めませんでした", dir.display()))?;
+        let name = entry.file_name();
+        let path = rel.join(&name);
+        // シンボリックリンクは、リンクのまま(ファイルでもディレクトリでもない)
+        let kind = entry
+            .file_type()
+            .with_context(|| format!("{} を読めませんでした", path.display()))?;
+        if kind.is_dir() {
+            if !SKIP_DIRS.iter().any(|s| name == *s) {
+                walk(root, &path, files, warnings)?;
+            }
+        } else if kind.is_file() && is_lockfile(&path) {
+            files.insert(path);
+        }
+    }
+    Ok(())
+}

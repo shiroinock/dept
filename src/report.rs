@@ -4,6 +4,7 @@
 
 use std::fmt::Write;
 
+use crate::recursive::Recursive;
 use crate::{Report, Row};
 
 const ABOUT: &str = "依存ライブラリが最新版からどれだけ遅れているか。最新版までに出たリリースを major / minor / patch に分けて数え、重みを掛けて足したもの([スコアの定義](https://github.com/shiroinock/dept#スコアの定義))。";
@@ -13,6 +14,52 @@ const FOOTER: &str = "\n---\n\n[dept](https://github.com/shiroinock/dept) で作
 pub fn markdown(report: &Report) -> String {
     let mut s = format!("# dept: {}\n\n{ABOUT}\n\n", report.total);
     lockfile(&mut s, report, "##");
+    s.push_str(FOOTER);
+    s
+}
+
+/// ツールチェーンごとの合計の表に続けて、ロックファイルごとの節を並べる。
+pub fn recursive_markdown(result: &Recursive) -> String {
+    let totals: Vec<String> = result
+        .toolchains
+        .iter()
+        .map(|t| format!("{} {}", t.toolchain.as_str(), t.total))
+        .collect();
+    let mut s = format!("# dept: {}\n\n{ABOUT}\n\n", totals.join(", "));
+    s.push_str(
+        "| ツールチェーン | 合計 | MAJ | MIN | PAT | LIBYEAR | 遅れている依存 | 調べられなかった依存 | ロックファイル |\n",
+    );
+    s.push_str("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    for t in &result.toolchains {
+        let _ = writeln!(
+            s,
+            "| {} | **{}** | {} | {} | {} | {:.1} | {} / {} | {} | {} |",
+            t.toolchain.as_str(),
+            t.total,
+            t.lag.major,
+            t.lag.minor,
+            t.lag.patch,
+            t.libyear,
+            t.outdated,
+            t.packages,
+            t.errors,
+            t.lockfiles
+        );
+    }
+
+    if !result.failed.is_empty() {
+        s.push_str(
+            "\n## 読めなかったロックファイル\n\n合計に入っていない。\n\n| ロックファイル | 理由 |\n| --- | --- |\n",
+        );
+        for f in &result.failed {
+            let _ = writeln!(s, "| `{}` | {} |", cell(&f.path), cell(&f.error));
+        }
+    }
+
+    for l in &result.lockfiles {
+        let _ = writeln!(s, "\n## `{}`({})\n", l.path, l.toolchain.as_str());
+        lockfile(&mut s, &l.report, "###");
+    }
     s.push_str(FOOTER);
     s
 }

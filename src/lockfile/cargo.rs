@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
-use super::{DepKind, DirectDep};
+use super::{DepKind, DirectDep, absolute_dir};
 
 const MAX_LOCK_VERSION: u32 = 4;
 
@@ -249,10 +249,7 @@ pub fn read(lock_path: &Path) -> Result<(Vec<DirectDep>, Vec<String>)> {
         );
     }
 
-    let dir = std::path::absolute(lock_path)
-        .with_context(|| format!("{} の場所が分かりません", lock_path.display()))?;
-    let dir = normalize(dir.parent().unwrap_or(&dir));
-    let (root, members) = load_members(dir)?;
+    let (root, members) = load_members(absolute_dir(lock_path)?)?;
 
     let mut found: BTreeMap<(String, String, String), DepKind> = BTreeMap::new();
     let mut warnings: Vec<String> = Vec::new();
@@ -350,6 +347,12 @@ pub fn read(lock_path: &Path) -> Result<(Vec<DirectDep>, Vec<String>)> {
         })
         .collect();
     Ok((deps, warnings))
+}
+
+/// ワークスペースの各メンバーのディレクトリ。
+pub fn member_dirs(lock_path: &Path) -> Result<Vec<PathBuf>> {
+    let (_, members) = load_members(absolute_dir(lock_path)?)?;
+    Ok(members.into_keys().collect())
 }
 
 fn outside_registry(alias: &str, from: &str) -> String {
@@ -509,7 +512,7 @@ fn manifest_path(dir: &Path) -> PathBuf {
 }
 
 /// `.` と `..` を、シンボリックリンクをたどらずに片付ける(Cargo と同じ)。
-fn normalize(path: &Path) -> PathBuf {
+pub fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for c in path.components() {
         match c {
