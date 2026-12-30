@@ -46,6 +46,9 @@ gh attestation verify dept-aarch64-apple-darwin.tar.gz -R shiroinock/dept
 tar -xzf dept-aarch64-apple-darwin.tar.gz dept
 ```
 
+v0.4.1 からの tar.gz には、`dept`、`README.md`、`LICENSE` と、実行ファイルに入っている部品のライセンスの一覧
+(`THIRD-PARTY-LICENSES.txt`)が入っている。
+
 ```
 SCORE  PACKAGE     CURRENT  LATEST  MAJ  MIN  PAT  LIBYEAR  KIND
    68  react       18.3.1   19.3.1    1    3   29      2.5  prod
@@ -229,6 +232,15 @@ HTTPS 通信では、OS に登録されたルート証明書を使ってサー�
 nix develop
 cargo test
 ```
+
+依存を変えたら(`Cargo.lock` が変わったら)、ライセンスの一覧も作り直してコミットする。忘れると `cargo test` が落ちる。
+
+```bash
+nix run .#update-licenses
+```
+
+許すライセンスは `scripts/third-party-licenses.py` の `ALLOWED` にあり、それ以外しか選べない部品があると、作り直すところで落ちる。
+標準ライブラリの分は `flake.nix` の `rustSrc` の版で作るので、リリースに使う Rust の stable が上がったら、そこも上げる。
 
 ### リリース
 

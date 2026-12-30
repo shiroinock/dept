@@ -71,7 +71,7 @@ runs:
         gh attestation verify "$bin/dept-$target.tar.gz" -R shiroinock/dept \
           --signer-workflow shiroinock/dept/.github/workflows/release.yml \
           --source-ref "refs/tags/v$version"
-        # 中は ./dept と ./README.md(release.yml が `tar -C staging .` で固める)
+        # 中は dept・README.md・LICENSE・THIRD-PARTY-LICENSES.txt(scripts/package.sh が固める)
         tar -xzf "$bin/dept-$target.tar.gz" -C "$bin"
         echo "dept=$bin/dept" >> "$GITHUB_OUTPUT"
 
