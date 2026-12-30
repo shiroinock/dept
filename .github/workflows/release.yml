@@ -1,4 +1,4 @@
-# v* タグを push すると、各ターゲットのバイナリを作ってリリースに載せる。
+# v* タグを push すると、各ターゲットのバイナリを作って、下書きのリリースに載せる。公開は、人が下書きのページで押す。
 # 来歴(SLSA build provenance)と SBOM(CycloneDX)の attestation を付けるので、
 # 使う側は `gh attestation verify <file> -R shiroinock/dept` で確かめられる。
 name: release
@@ -100,8 +100,10 @@ jobs:
         with:
           subject-path: dist/dept-*.tar.gz
           sbom-path: dist/dept.cdx.json
-      - name: publish
+      - name: 下書きのリリースを作る(公開はしない)
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist/* --title "$TAG" --generate-notes --verify-tag
+        run: |
+          url=$(gh release create "$TAG" dist/* --draft --title "$TAG" --generate-notes --verify-tag)
+          echo "release candidate: $url" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -240,6 +240,7 @@ cargo test
    ```
 
 3. `release.yml` が、タグと `Cargo.toml` の version が同じかを確かめてから、各ターゲットをビルドする。
-   tar.gz、`SHA256SUMS`、SBOM(`dept.cdx.json`)をリリースに載せ、来歴と SBOM の attestation を付ける。
+   tar.gz、`SHA256SUMS`、SBOM(`dept.cdx.json`)を下書きのリリースに載せ、来歴と SBOM の attestation を付ける。
+4. job のまとめに出る下書きのページを開き、中身を見てから公開する。公開するまで、アクションは新しい版を取れない。
 
 `v*` タグはルールセットで削除と付け替えを禁じ、リリースは immutable にしている(公開後にアセットを差し替えられない)。
