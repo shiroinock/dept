@@ -22,6 +22,8 @@
           version = cargoToml.package.version;
           src = pkgs.lib.cleanSource ./.;
           cargoLock.lockFile = ./Cargo.lock;
+          # テストで git のリポジトリを作る
+          nativeCheckInputs = [ pkgs.gitMinimal ];
           meta = {
             description = "Score how far your dependencies lag behind their latest releases";
             mainProgram = "dept";

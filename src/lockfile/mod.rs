@@ -40,6 +40,23 @@ pub struct DirectDep {
     pub kind: DepKind,
 }
 
+/// 点数をまとめる単位。並びは、バッジやレポートに出す順。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Toolchain {
+    Js,
+    Rust,
+}
+
+impl Toolchain {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Js => "js",
+            Self::Rust => "rust",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Npm,
@@ -48,7 +65,7 @@ pub enum Format {
 }
 
 impl Format {
-    const ALL: [(Self, &str); 3] = [
+    pub const ALL: [(Self, &str); 3] = [
         (Self::Pnpm, "pnpm-lock.yaml"),
         (Self::Npm, "package-lock.json"),
         (Self::Cargo, "Cargo.lock"),
@@ -60,6 +77,13 @@ impl Format {
             .find(|(f, _)| *f == self)
             .map(|(_, n)| *n)
             .unwrap_or_default()
+    }
+
+    pub fn toolchain(self) -> Toolchain {
+        match self {
+            Self::Npm | Self::Pnpm => Toolchain::Js,
+            Self::Cargo => Toolchain::Rust,
+        }
     }
 }
 
@@ -75,6 +99,31 @@ impl Lockfile {
     pub fn project_dir(&self) -> &Path {
         self.path.parent().unwrap_or(Path::new("."))
     }
+
+    /// このロックファイルで依存を数えている、ワークスペースの各メンバーのディレクトリ(絶対パス)。
+    ///
+    /// package-lock.json はルートの依存しか数えないので、メンバーがあっても入れない。
+    pub fn members(&self) -> Result<Vec<PathBuf>> {
+        match self.format {
+            Format::Npm => Ok(Vec::new()),
+            Format::Pnpm => {
+                let dir = absolute_dir(&self.path)?;
+                let importers = parse_file(&self.path, pnpm::importers)?;
+                Ok(importers
+                    .iter()
+                    .map(|i| cargo::normalize(&dir.join(i)))
+                    .collect())
+            }
+            Format::Cargo => cargo::member_dirs(&self.path),
+        }
+    }
+}
+
+/// ロックファイルのあるディレクトリの絶対パス。シンボリックリンクはたどらない。
+pub fn absolute_dir(lock_path: &Path) -> Result<PathBuf> {
+    let path = std::path::absolute(lock_path)
+        .with_context(|| format!("{} の場所が分かりません", lock_path.display()))?;
+    Ok(cargo::normalize(path.parent().unwrap_or(&path)))
 }
 
 /// ファイルならその名前から形式を決め、ディレクトリなら対応するロックファイルを探す。
@@ -135,10 +184,7 @@ pub fn read(path: &Path) -> Result<Lockfile> {
     })
 }
 
-/// 直接依存と警告
-type Parsed = (Vec<DirectDep>, Vec<String>);
-
-fn parse_file(path: &Path, parse: fn(&str) -> Result<Parsed>) -> Result<Parsed> {
+fn parse_file<T>(path: &Path, parse: fn(&str) -> Result<T>) -> Result<T> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("{} を読めませんでした", path.display()))?;
     parse(&text).with_context(|| format!("{} を解析できませんでした", path.display()))

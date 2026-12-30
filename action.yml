@@ -13,6 +13,14 @@ inputs:
   path:
     description: ロックファイルか、それを含むディレクトリ
     default: "."
+  recursive:
+    description: >
+      `true` にすると、path の下にあるロックファイルを全部見つけて、1 つずつ点数にする
+      (git で管理しているファイルだけ)。バッジはツールチェーンごとに区切る
+    default: "false"
+  exclude:
+    description: recursive で外すロックファイル。path からの相対パスの glob を空白で区切る(`spikes/** examples/**` など)
+    default: ""
   args:
     description: dept に渡す追加の引数(`--prod --badge-colors 50,200` など)
     default: ""
@@ -30,8 +38,11 @@ inputs:
 
 outputs:
   score:
-    description: 合計スコア
+    description: 合計スコア。recursive のときは空(scores を使う)
     value: ${{ steps.run.outputs.score }}
+  scores:
+    description: recursive のときの、ツールチェーンごとの合計スコアの JSON(`{"js":78,"rust":133}` など)。それ以外では空
+    value: ${{ steps.run.outputs.scores }}
   dir:
     description: dept.svg、dept.md、dept.json を置いたディレクトリ
     value: ${{ steps.run.outputs.dir }}
@@ -71,15 +82,32 @@ runs:
         DEPT: ${{ steps.install.outputs.dept }}
         INPUT_PATH: ${{ inputs.path }}
         INPUT_ARGS: ${{ inputs.args }}
+        RECURSIVE: ${{ inputs.recursive }}
+        EXCLUDE: ${{ inputs.exclude }}
         ALLOW_ERRORS: ${{ inputs.allow-errors }}
       run: |
         set -euo pipefail
         out="$RUNNER_TEMP/dept-out"
         mkdir -p "$out"
+        extra=()
+        if [ "$RECURSIVE" = "true" ]; then extra+=(--recursive); fi
+        # glob は dept に渡すものなので、シェルには展開させない(改行で区切ってもよい)
+        read -r -d '' -a excludes <<< "$EXCLUDE" || true
+        # macOS の bash 3.2 では、空の配列をそのまま展開すると set -u で落ちる
+        for glob in ${excludes[@]+"${excludes[@]}"}; do extra+=(--exclude "$glob"); done
+        # 実行ファイルは Cargo.toml の版のリリースから取るので、次のリリースより前のコミットを uses に書くと、
+        # この入力を知らない前の版になる
+        if [ "${#extra[@]}" -gt 0 ]; then
+          help=$("$DEPT" --help)
+          if [[ "$help" != *--recursive* ]]; then
+            echo "::error::recursive と exclude の入力には、次のリリースが要ります。取ってきた $("$DEPT" --version) は --recursive を知りません。--recursive の入ったリリースのコミットを uses に書いてください"
+            exit 1
+          fi
+        fi
         status=0
         # 追加の引数は空白で分ける
         # shellcheck disable=SC2086
-        "$DEPT" "$INPUT_PATH" $INPUT_ARGS --json --badge "$out/dept.svg" --report "$out/dept.md" > "$out/dept.json" || status=$?
+        "$DEPT" "$INPUT_PATH" $INPUT_ARGS ${extra[@]+"${extra[@]}"} --json --badge "$out/dept.svg" --report "$out/dept.md" > "$out/dept.json" || status=$?
         # 1 は失敗。2(--fail-over を超えた)ならバッジを置いてから失敗にする
         if [ "$status" -ne 0 ] && [ "$status" -ne 2 ]; then
           exit "$status"
@@ -89,14 +117,19 @@ runs:
           echo "::error::dept が結果を書けませんでした(終了コード $status)"
           exit 1
         fi
+        # 調べられなかった依存の数。recursive では、読めなかったロックファイルも入る
         errors=$(jq -r .errors "$out/dept.json")
         if [ "$errors" -gt 0 ] && [ "$ALLOW_ERRORS" != "true" ]; then
-          echo "::error::調べられなかった依存が $errors 件あるので、バッジを置きません(allow-errors: true で置けます)"
+          what=$(jq -r 'if .mode == "recursive" then "依存かロックファイル" else "依存" end' "$out/dept.json")
+          echo "::error::調べられなかった${what}が $errors 件あるので、バッジを置きません(allow-errors: true で置けます)"
           exit 1
         fi
-        score=$(jq -r .total "$out/dept.json")
+        # args に --recursive を書いたときも正しく動くよう、入力でなく結果の形で見分ける
+        score=$(jq -r 'if .mode == "recursive" then "" else .total end' "$out/dept.json")
+        scores=$(jq -c 'if .mode == "recursive" then [.toolchains[] | {(.toolchain): .total}] | add else empty end' "$out/dept.json")
         {
           echo "score=$score"
+          echo "scores=$scores"
           echo "dir=$out"
           echo "status=$status"
         } >> "$GITHUB_OUTPUT"
@@ -137,7 +170,7 @@ runs:
         git add "${files[@]}"
         git -c user.name="github-actions[bot]" \
           -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-          commit -q -m "dept: $(jq -r .total dept.json) ($GITHUB_SHA)"
+          commit -q -m "dept: $(jq -r 'if .mode == "recursive" then [.toolchains[] | "\(.toolchain) \(.total)"] | join(", ") else .total end' dept.json) ($GITHUB_SHA)"
         git push -q --force origin "HEAD:refs/heads/$BRANCH"
 
     - name: --fail-over を超えたら失敗にする

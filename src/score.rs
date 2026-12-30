@@ -50,6 +50,18 @@ impl Lag {
     }
 }
 
+impl std::ops::Add for Lag {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        Self {
+            major: self.major + other.major,
+            minor: self.minor + other.minor,
+            patch: self.patch + other.patch,
+        }
+    }
+}
+
 /// 一つ前のリリースからの変化を分類する。
 /// 0.x では semver の慣習どおり minor の変化を破壊的変更(major)とみなす。
 fn classify(prev: &Version, next: &Version) -> Option<Kind> {
