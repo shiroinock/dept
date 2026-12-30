@@ -95,6 +95,15 @@ runs:
         read -r -d '' -a excludes <<< "$EXCLUDE" || true
         # macOS の bash 3.2 では、空の配列をそのまま展開すると set -u で落ちる
         for glob in ${excludes[@]+"${excludes[@]}"}; do extra+=(--exclude "$glob"); done
+        # 実行ファイルは Cargo.toml の版のリリースから取るので、次のリリースより前のコミットを uses に書くと、
+        # この入力を知らない前の版になる
+        if [ "${#extra[@]}" -gt 0 ]; then
+          help=$("$DEPT" --help)
+          if [[ "$help" != *--recursive* ]]; then
+            echo "::error::recursive と exclude の入力には、次のリリースが要ります。取ってきた $("$DEPT" --version) は --recursive を知りません。--recursive の入ったリリースのコミットを uses に書いてください"
+            exit 1
+          fi
+        fi
         status=0
         # 追加の引数は空白で分ける
         # shellcheck disable=SC2086

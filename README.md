@@ -56,7 +56,7 @@ total: 78  (major 1 × 30 + minor 4 × 3 + patch 36 × 1)
 ```
 
 1 つのリポジトリにロックファイルが複数あるとき(Tauri のアプリの `pnpm-lock.yaml` と `src-tauri/Cargo.lock` など)は、
-`--recursive` で全部見つけて、1 つずつ点数にする。
+`--recursive` で全部見つけて、1 つずつ点数にする。`--recursive` と `--exclude` は、v0.3.1 の次のリリースから使える。
 
 ```bash
 dept --recursive --exclude 'spikes/**' path/to/repo
@@ -171,6 +171,8 @@ jobs:
 
 - アクションは、自分と同じバージョンの dept をリリースから取る。来歴の attestation を確かめてから使う。
   タグを付けたコミット(リリース)に固定して使う。
+- 入力 `recursive` と `exclude` が使えるのは、v0.3.1 の次のリリースから。それより前のコミットを `uses` に書いて渡すと、
+  取ってくる実行ファイルが `--recursive` を知らないので、次のリリースが要ると出して失敗にする。
 - `dept-badge` ブランチに `dept.svg`、`dept.md`、`dept.json` を置く。レポートはジョブのサマリーにも出す。ブランチは毎回 1 コミットに置き換え、中身が変わらなければ push しない。
 - `raw.githubusercontent.com` を使うので、公開リポジトリ向け。
 - 調べられなかった依存(レジストリのエラーなど)や、`recursive` で読めなかったロックファイルがあると、スコアが低く出るので、push せずに失敗にする。
