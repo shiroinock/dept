@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use badge::Thresholds;
 use fetch::Fetcher;
-use lockfile::{DepKind, DirectDep};
+use lockfile::{DepKind, DirectDep, Format};
 use npm::NpmConfig;
 use registry::Releases;
 use score::{Lag, Weights};
@@ -31,7 +31,7 @@ use score::{Lag, Weights};
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
-    /// ロックファイル(pnpm-lock.yaml / package-lock.json)か、それを含むディレクトリ
+    /// ロックファイル(pnpm-lock.yaml / package-lock.json / Cargo.lock)か、それを含むディレクトリ
     #[arg(default_value = ".")]
     path: PathBuf,
 
@@ -39,7 +39,7 @@ struct Cli {
     #[arg(long, default_value = "30,3,1")]
     weights: Weights,
 
-    /// devDependencies を除く
+    /// devDependencies(Cargo では dev-dependencies)を除く
     #[arg(long)]
     prod: bool,
 
@@ -152,7 +152,10 @@ fn run() -> Result<ExitCode> {
             Duration::from_secs(cli.cache_ttl * 3600),
             cli.offline,
         ),
-        npm: NpmConfig::load(lock.project_dir()),
+        registry: match lock.format {
+            Format::Npm | Format::Pnpm => Registry::Npm(NpmConfig::load(lock.project_dir())),
+            Format::Cargo => Registry::CratesIo,
+        },
     };
     let mut rows = evaluate_all(&sources, &lock.deps, cli.weights, cli.concurrency.max(1));
     rows.sort_by(|a, b| {
@@ -216,15 +219,23 @@ fn run() -> Result<ExitCode> {
     })
 }
 
-/// リリース一覧の取り先。いまは npm レジストリだけ。
+/// リリース一覧の取り先。
 struct Sources {
     fetcher: Fetcher,
-    npm: NpmConfig,
+    registry: Registry,
+}
+
+enum Registry {
+    Npm(NpmConfig),
+    CratesIo,
 }
 
 impl Sources {
     fn releases(&self, dep: &DirectDep) -> Result<Option<Releases>> {
-        npm::releases(&self.fetcher, &self.npm, &dep.name)
+        match &self.registry {
+            Registry::Npm(cfg) => npm::releases(&self.fetcher, cfg, &dep.name),
+            Registry::CratesIo => crates_io::releases(&self.fetcher, &dep.name),
+        }
     }
 }
 
@@ -469,6 +480,29 @@ mod tests {
         // 公開日は yank された版からも引ける(2024 年は 366 日)
         let years = row.libyear.unwrap();
         assert!((years - 366.0 / 365.25).abs() < 1e-9, "{years}");
+    }
+
+    #[test]
+    fn scores_a_crate_from_the_index() {
+        let index = r#"{"vers":"0.2.0","yanked":false,"pubtime":"2024-01-01T00:00:00Z"}
+{"vers":"0.2.1","yanked":false,"pubtime":"2024-02-01T00:00:00Z"}
+{"vers":"0.3.0-rc.1","yanked":false,"pubtime":"2024-03-01T00:00:00Z"}
+{"vers":"0.3.0","yanked":true,"pubtime":"2024-03-02T00:00:00Z"}
+{"vers":"0.3.1","yanked":false,"pubtime":"2024-04-01T00:00:00Z"}
+{"vers":"0.4.0+spec-1.1.0","yanked":false}
+{"vers":"1.0.0-beta.1","yanked":false,"pubtime":"2025-01-01T00:00:00Z"}
+"#;
+        let mut row = compared("0.2.0", &[]);
+        row.error = None;
+        let current = Version::parse("0.2.0").unwrap();
+        let pkg = crates_io::parse(index).unwrap();
+        compare(&mut row, &current, &pkg, Weights::default());
+        // 0.2.1(p) 0.3.1(M) 0.4.0(M)。prerelease と yank された版は数えない
+        assert_eq!(row.latest.as_deref(), Some("0.4.0+spec-1.1.0"));
+        assert_eq!((row.lag.major, row.lag.minor, row.lag.patch), (2, 0, 1));
+        assert_eq!(row.score, 61);
+        // 最新版の公開日が無いので出さない
+        assert!(row.libyear.is_none());
     }
 
     #[test]

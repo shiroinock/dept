@@ -1,5 +1,6 @@
 //! ロックファイルから直接依存と、解決済みのバージョンを読む。
 
+mod cargo;
 mod npm;
 mod pnpm;
 
@@ -12,6 +13,8 @@ use std::path::{Path, PathBuf};
 pub enum DepKind {
     Prod,
     Optional,
+    /// Cargo の build-dependencies
+    Build,
     Dev,
 }
 
@@ -20,6 +23,7 @@ impl DepKind {
         match self {
             Self::Prod => "prod",
             Self::Optional => "optional",
+            Self::Build => "build",
             Self::Dev => "dev",
         }
     }
@@ -38,14 +42,16 @@ pub struct DirectDep {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
-    PackageLock,
-    PnpmLock,
+    Npm,
+    Pnpm,
+    Cargo,
 }
 
 impl Format {
-    const ALL: [(Self, &str); 2] = [
-        (Self::PnpmLock, "pnpm-lock.yaml"),
-        (Self::PackageLock, "package-lock.json"),
+    const ALL: [(Self, &str); 3] = [
+        (Self::Pnpm, "pnpm-lock.yaml"),
+        (Self::Npm, "package-lock.json"),
+        (Self::Cargo, "Cargo.lock"),
     ];
 
     pub fn file_name(self) -> &'static str {
@@ -102,17 +108,25 @@ pub fn find(path: &Path) -> Result<(PathBuf, Format)> {
 
 pub fn read(path: &Path) -> Result<Lockfile> {
     let (path, format) = find(path)?;
-    let text = std::fs::read_to_string(&path)
-        .with_context(|| format!("{} を読めませんでした", path.display()))?;
     let (deps, warnings) = match format {
-        Format::PackageLock => npm::parse(&text),
-        Format::PnpmLock => pnpm::parse(&text),
-    }
-    .with_context(|| format!("{} を解析できませんでした", path.display()))?;
+        Format::Npm => parse_file(&path, npm::parse)?,
+        Format::Pnpm => parse_file(&path, pnpm::parse)?,
+        // 隣の Cargo.toml も読むので、ファイルの場所を渡す
+        Format::Cargo => cargo::read(&path)?,
+    };
     Ok(Lockfile {
         path,
         format,
         deps,
         warnings,
     })
+}
+
+/// 直接依存と警告
+type Parsed = (Vec<DirectDep>, Vec<String>);
+
+fn parse_file(path: &Path, parse: fn(&str) -> Result<Parsed>) -> Result<Parsed> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("{} を読めませんでした", path.display()))?;
+    parse(&text).with_context(|| format!("{} を解析できませんでした", path.display()))
 }
