@@ -248,7 +248,11 @@ fn score_lockfile(cli: &Cli, fetcher: &Fetcher, mut lock: Lockfile) -> Report {
         packages: rows.len(),
         outdated: rows.iter().filter(|r| r.score > 0).count(),
         errors: rows.iter().filter(|r| r.error.is_some()).count(),
-        libyear: rows.iter().filter_map(|r| r.libyear).sum(),
+        // 空の f64 の合計が -0.0 にならないよう、正のゼロから足す。
+        libyear: rows
+            .iter()
+            .filter_map(|r| r.libyear)
+            .fold(0.0, |a, b| a + b),
         rows,
     }
 }

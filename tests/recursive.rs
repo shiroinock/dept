@@ -633,3 +633,27 @@ fn report_has_totals_then_each_lockfile() {
     ];
     assert!(order.is_sorted(), "{md}");
 }
+
+#[test]
+fn libyears_are_never_negative_zero() {
+    let p = Project::new(&[("package-lock.json", npm("left"))]);
+    p.release(NPM, "left", 0);
+
+    for args in [&[][..], &["--recursive"]] {
+        let md = p.out("report.md");
+        let out = p.dept("", &[args, &["--report", &md]].concat());
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        for text in [out.stdout, p.read("report.md")] {
+            for line in text.lines().filter(|line| line.contains("libyears")) {
+                assert!(!line.contains("-0"), "{line}");
+            }
+            assert!(text.contains("0.0 libyears"), "{text}");
+        }
+    }
+
+    let single = p.json("", &[]);
+    let all = p.json("", &["--recursive"]);
+    for report in [&single, &all["lockfiles"][0], &all["toolchains"][0]] {
+        assert_eq!(report["libyear"].to_string(), "0.0");
+    }
+}
