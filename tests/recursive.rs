@@ -459,6 +459,37 @@ fn deleted_tracked_lockfiles_are_not_errors() {
     assert_eq!(v["errors"], 0, "{v}");
 }
 
+/// macOS のファイルシステムは、UTF-8 でない名前を作らせない
+#[cfg(target_os = "linux")]
+#[test]
+fn non_utf8_directories_can_be_excluded() {
+    use std::os::unix::ffi::OsStrExt;
+    let p = tauri();
+    let bad = std::ffi::OsStr::from_bytes(b"old-\xff");
+    write(&p.root().join(bad).join("package-lock.json"), &npm("left"));
+    // ディレクトリをたどったときと、git の一覧から読んだとき
+    for git in [false, true] {
+        if git {
+            p.git(&["init", "-q"]);
+            p.git(&["add", "."]);
+        }
+        let all = p.json("", &["--recursive"]);
+        let shown = "old-\u{fffd}/package-lock.json";
+        assert!(paths(&all).contains(&shown), "{all}");
+        // 2 つめは、dept が出したパスをそのまま写したもの
+        for glob in ["old-*/**", shown] {
+            let out = p.dept("", &["--recursive", "--json", "--exclude", glob]);
+            assert_eq!(out.stderr, "", "{glob}");
+            let v: Value = serde_json::from_str(&out.stdout).unwrap();
+            assert_eq!(
+                paths(&v),
+                ["pnpm-lock.yaml", "src-tauri/Cargo.lock"],
+                "{glob}"
+            );
+        }
+    }
+}
+
 #[test]
 fn workspace_members_are_counted_once() {
     let workspace = "[workspace]\nmembers = [\"crates/*\"]\n";

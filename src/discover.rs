@@ -49,7 +49,7 @@ pub fn lockfiles(dir: &Path, exclude: &[Pattern]) -> Result<Found> {
     };
 
     for pattern in exclude {
-        if !all.iter().any(|p| pattern.matches_path_with(p, GLOB)) {
+        if !all.iter().any(|p| matches(pattern, p)) {
             warnings.push(format!(
                 "--exclude {pattern} に当たるロックファイルがありません"
             ));
@@ -58,7 +58,7 @@ pub fn lockfiles(dir: &Path, exclude: &[Pattern]) -> Result<Found> {
     let any = !all.is_empty();
     let lockfiles: Vec<_> = all
         .into_iter()
-        .filter(|p| !exclude.iter().any(|e| e.matches_path_with(p, GLOB)))
+        .filter(|p| !exclude.iter().any(|e| matches(e, p)))
         .collect();
     if lockfiles.is_empty() {
         let why = if any {
@@ -78,6 +78,12 @@ pub fn lockfiles(dir: &Path, exclude: &[Pattern]) -> Result<Found> {
         lockfiles,
         warnings,
     })
+}
+
+/// `matches_path_with` は UTF-8 でないパスにいつも当たらないので、警告や結果に出すのと同じ、
+/// 読めないバイトを U+FFFD に置き換えた文字列に当てる。
+fn matches(pattern: &Pattern, path: &Path) -> bool {
+    pattern.matches_with(&path.to_string_lossy(), GLOB)
 }
 
 fn is_lockfile(path: &Path) -> bool {
