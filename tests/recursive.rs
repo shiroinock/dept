@@ -369,6 +369,35 @@ fn symlinks_are_not_followed() {
     assert_eq!(paths(&p.json("", &["--recursive"])), want);
 }
 
+/// git が知っているパスの途中のディレクトリを、あとからシンボリックリンクに置き換えたもの。
+/// リンクの先は、リポジトリの外かもしれない
+#[cfg(unix)]
+#[test]
+fn a_tracked_directory_replaced_by_a_symlink_is_not_read() {
+    use std::os::unix::fs::symlink;
+    let p = tauri();
+    p.write("apps/web/package-lock.json", &npm("inside"));
+    p.git(&["init", "-q"]);
+    p.git(&["add", "."]);
+    // リンクの下に、もう 1 段ディレクトリがあっても同じ
+    for (link, target) in [("apps/web", "outside"), ("apps", "outside")] {
+        write(&p.0.join("outside/package-lock.json"), &npm("outside"));
+        write(&p.0.join("outside/web/package-lock.json"), &npm("outside"));
+        std::fs::remove_dir_all(p.root().join(link)).unwrap();
+        symlink(p.0.join(target), p.root().join(link)).unwrap();
+        let v = p.json("", &["--recursive"]);
+        assert_eq!(
+            paths(&v),
+            ["pnpm-lock.yaml", "src-tauri/Cargo.lock"],
+            "{link}"
+        );
+        // 作業ツリーで消したファイルと同じ扱い(git もそう見る)
+        assert_eq!(v["errors"], 0, "{v}");
+        std::fs::remove_file(p.root().join(link)).unwrap();
+        p.write("apps/web/package-lock.json", &npm("inside"));
+    }
+}
+
 #[test]
 fn workspace_members_are_counted_once() {
     let workspace = "[workspace]\nmembers = [\"crates/*\"]\n";

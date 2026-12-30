@@ -115,16 +115,28 @@ fn tracked(dir: &Path) -> Result<Option<BTreeSet<PathBuf>>> {
             .stdout
             .split(|b| *b == 0)
             .map(path_from_git)
-            // 消したファイル、シンボリックリンク、サブモジュールは除く
-            .filter(|p| {
-                is_lockfile(p)
-                    && dir
-                        .join(p)
-                        .symlink_metadata()
-                        .is_ok_and(|m| m.file_type().is_file())
-            })
+            .filter(|p| is_lockfile(p) && in_worktree(dir, p))
             .collect(),
     ))
+}
+
+/// git の一覧にある `rel` が、作業ツリーにファイルとしてあるか。
+///
+/// 消したファイルとシンボリックリンクは除く。途中のディレクトリがリンクに置き換わっていれば、
+/// その先はリポジトリの中のものではないので、上から 1 段ずつ見る(`dir` そのものはリンクでもよい)。
+fn in_worktree(dir: &Path, rel: &Path) -> bool {
+    let mut path = dir.to_path_buf();
+    let mut names = rel.components().peekable();
+    while let Some(name) = names.next() {
+        path.push(name);
+        let last = names.peek().is_none();
+        match path.symlink_metadata() {
+            Ok(m) if last && m.is_file() => {}
+            Ok(m) if !last && m.is_dir() => {}
+            _ => return false,
+        }
+    }
+    true
 }
 
 /// UTF-8 でない名前のディレクトリの下も読めるよう、バイト列のまま扱う。
