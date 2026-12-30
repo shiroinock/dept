@@ -275,7 +275,12 @@ fn evaluate(sources: &Sources, dep: &DirectDep, w: Weights) -> Row {
             return row;
         }
     };
+    compare(&mut row, &current, &pkg, w);
+    row
+}
 
+/// リリースの一覧と比べて、行の最新版・遅れ・libyear を埋める。
+fn compare(row: &mut Row, current: &Version, pkg: &Releases, w: Weights) {
     let parsed: Vec<(Version, Option<&str>)> = pkg
         .versions
         .iter()
@@ -285,18 +290,22 @@ fn evaluate(sources: &Sources, dep: &DirectDep, w: Weights) -> Row {
                 .map(|v| (v, r.published.as_deref()))
         })
         .collect();
-    let releases: Vec<Version> = parsed.iter().map(|(v, _)| v.clone()).collect();
+    let releases: Vec<Version> = pkg
+        .versions
+        .iter()
+        .filter(|r| !r.yanked)
+        .filter_map(|r| Version::parse(&r.version).ok())
+        .collect();
     let default = pkg.default.as_deref().and_then(|d| Version::parse(d).ok());
     let Some(target) = score::pick_target(default.as_ref(), &releases) else {
         row.error = Some("安定版のリリースがありません".into());
-        return row;
+        return;
     };
 
-    row.lag = score::lag(&current, &target, &releases);
+    row.lag = score::lag(current, &target, &releases);
     row.score = row.lag.score(w);
-    row.libyear = libyear(&parsed, &current, &target);
+    row.libyear = libyear(&parsed, current, &target);
     row.latest = Some(target.to_string());
-    row
 }
 
 /// 現在のバージョンと最新版の公開日の差(年)。どちらかの公開日が不明なら None。
@@ -393,4 +402,78 @@ fn print_table(report: &Report, all: bool, top: Option<usize>) {
         "{} / {} packages outdated, {:.1} libyears",
         report.outdated, report.packages, report.libyear
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use registry::Release;
+
+    /// (版, 公開日, yank されたか)の一覧と `current` を比べた行
+    fn compared(current: &str, versions: &[(&str, &str, bool)]) -> Row {
+        let mut row = Row {
+            name: "x".into(),
+            package: "x".into(),
+            kind: DepKind::Prod,
+            current: current.into(),
+            latest: None,
+            lag: Lag::default(),
+            score: 0,
+            libyear: None,
+            error: None,
+        };
+        let pkg = Releases {
+            default: None,
+            versions: versions
+                .iter()
+                .map(|(version, day, yanked)| Release {
+                    version: version.to_string(),
+                    published: Some(format!("{day}T00:00:00Z")),
+                    yanked: *yanked,
+                })
+                .collect(),
+        };
+        let current = Version::parse(current).unwrap();
+        compare(&mut row, &current, &pkg, Weights::default());
+        row
+    }
+
+    #[test]
+    fn yanked_releases_are_not_counted() {
+        let row = compared(
+            "1.0.0",
+            &[
+                ("1.0.0", "2024-01-01", false),
+                ("1.0.1", "2024-02-01", true),
+                ("1.1.0", "2025-01-01", false),
+                ("2.0.0", "2025-06-01", true),
+            ],
+        );
+        assert_eq!(row.latest.as_deref(), Some("1.1.0"));
+        assert_eq!((row.lag.major, row.lag.minor, row.lag.patch), (0, 1, 0));
+    }
+
+    #[test]
+    fn current_version_may_be_yanked() {
+        let row = compared(
+            "1.0.1",
+            &[
+                ("1.0.0", "2023-01-01", false),
+                ("1.0.1", "2024-01-01", true),
+                ("1.0.2", "2025-01-01", false),
+            ],
+        );
+        assert_eq!(row.latest.as_deref(), Some("1.0.2"));
+        assert_eq!(row.score, 1);
+        // 公開日は yank された版からも引ける(2024 年は 366 日)
+        let years = row.libyear.unwrap();
+        assert!((years - 366.0 / 365.25).abs() < 1e-9, "{years}");
+    }
+
+    #[test]
+    fn all_yanked_is_an_error() {
+        let row = compared("1.0.0", &[("1.0.0", "2024-01-01", true)]);
+        assert!(row.latest.is_none());
+        assert!(row.error.is_some());
+    }
 }
