@@ -23,7 +23,8 @@ score = major × 30 + minor × 3 + patch × 1   # 既定の重み
 ```
 
 - 最新版はレジストリの既定バージョン(npm の `latest` タグ)。それが prerelease なら最大の安定版を使う。
-- prerelease(`-beta` など)は数えない。
+  crates.io には既定のバージョンが無いので、yank されていない最大の安定版を使う。
+- prerelease(`-beta` など)と、crates.io で yank された版は数えない。
 - `0.x` の minor 上げは semver の慣習どおり破壊的変更とみなし、major として数える。
 - 古い系列へのバックポート(`7.3.x` が `8.0.0` より後に出た場合など)も、semver の順序で間に入るものは数える。
 - 参考として libyear(現在のバージョンと最新版の公開日の差、年単位)も表示する。
@@ -58,7 +59,7 @@ total: 78  (major 1 × 30 + minor 4 × 3 + patch 36 × 1)
 | --- | --- |
 | `[PATH]` | ロックファイルか、それを含むディレクトリ(既定は `.`) |
 | `--weights 30,3,1` | 重み(MAJOR,MINOR,PATCH) |
-| `--prod` | devDependencies を除く |
+| `--prod` | devDependencies(Cargo では dev-dependencies)を除く |
 | `--json` | JSON で出力する(CI で保存して推移を見る用) |
 | `--all` / `--top N` | 最新の依存も表示する / 表示件数を絞る |
 | `--fail-over N` | 合計スコアが N を超えたら終了コード 2 |
@@ -132,11 +133,22 @@ jobs:
 | --- | --- |
 | `pnpm-lock.yaml`(lockfileVersion 6 / 9。pnpm 11 以降の、`---` で区切った複数の文書も読む) | 各 importer(ワークスペースの各パッケージ)の直接依存 |
 | `package-lock.json`(lockfileVersion 2 / 3) | ルートパッケージの直接依存 |
+| `Cargo.lock`(version 4 まで) | パッケージか、ワークスペースの各メンバーの直接依存 |
 
 - ディレクトリを渡すと、上のロックファイルを探す。複数あるときはファイルを指定する。
 - ワークスペース内のパッケージ(`link:`)、`file:`・tarball・git から入れている依存は対象外。
 - エイリアス(`npm:other@^1`)は実際のパッケージ名で調べる。
 - モノレポで同じパッケージの同じバージョンが複数の importer にあれば 1 行にまとめる。
+
+Cargo では:
+
+- `Cargo.lock` だけでは直接の依存かどうかが分からないので、隣の `Cargo.toml` と各メンバーの `Cargo.toml` も読む。`cargo` コマンドは要らない。
+- `optional = true` の依存と target ごとの依存(`[target.'cfg(…)'.dependencies]`)は、いまの環境で使うかどうかによらず数える。
+- 同じ crate の複数の版が `Cargo.lock` にあれば、メンバーの指定に合う版を選ぶ。決められないときは、数えずに警告を出す。
+- path(ワークスペースのメンバーを除く)・git・crates.io 以外のレジストリの依存は対象外で、警告を出す。
+- 別名(`package = "…"`)は実際の crate 名で調べる。
+- build-dependencies は種類を `build` として出し、`--prod` でも除かない。リリース用のビルドでも `build.rs` と一緒に使われ、
+  成果物に影響するため。dev-dependencies は、テストや例にしか使われないので `--prod` で除く。
 
 ### バージョン情報の取り先
 
@@ -145,6 +157,8 @@ jobs:
 - npm / pnpm:npm レジストリ(既定は `https://registry.npmjs.org/`)。
   `.npmrc` の `registry=` と `@scope:registry=` に従う(優先順は 環境変数 `npm_config_registry` > プロジェクトの `.npmrc` > `~/.npmrc`)。
   認証が要るレジストリにはまだ対応していない。
+- Cargo:crates.io の [sparse index](https://doc.rust-lang.org/cargo/reference/registry-index.html)(`https://index.crates.io/`)。
+  公開日も index の `pubtime` から取るので、crates.io の API は使わない。`pubtime` が無い版があれば、その依存の libyear は出さない。
 
 取った結果は、必要なフィールドだけを `$XDG_CACHE_HOME/dept/`(未設定なら `~/.cache/dept/`)にキャッシュする。
 429 / 5xx と接続エラーは指数バックオフで再試行する。
