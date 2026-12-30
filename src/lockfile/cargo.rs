@@ -46,14 +46,45 @@ struct LockedPackage {
 type Deps = BTreeMap<String, Dep>;
 
 #[derive(Deserialize)]
+#[serde(from = "RawManifest")]
 struct Manifest {
+    package: Option<Package>,
+    workspace: Option<Workspace>,
+    /// いちばん上の依存の表と、target ごとの依存の表
+    deps: Vec<DepTables>,
+}
+
+/// Cargo.toml に書かれたままの形。`flatten` でまとめると、エラーの行が分からなくなるので使わない。
+#[derive(Deserialize)]
+struct RawManifest {
     #[serde(alias = "project")]
     package: Option<Package>,
     workspace: Option<Workspace>,
-    #[serde(flatten)]
-    deps: DepTables,
+    #[serde(default)]
+    dependencies: Deps,
+    #[serde(default, rename = "dev-dependencies", alias = "dev_dependencies")]
+    dev: Deps,
+    #[serde(default, rename = "build-dependencies", alias = "build_dependencies")]
+    build: Deps,
     #[serde(default)]
     target: BTreeMap<String, DepTables>,
+}
+
+impl From<RawManifest> for Manifest {
+    fn from(raw: RawManifest) -> Self {
+        let top = DepTables {
+            dependencies: raw.dependencies,
+            dev: raw.dev,
+            build: raw.build,
+        };
+        Self {
+            package: raw.package,
+            workspace: raw.workspace,
+            deps: std::iter::once(top)
+                .chain(raw.target.into_values())
+                .collect(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -123,13 +154,6 @@ impl Dep {
     }
 }
 
-impl Manifest {
-    /// target ごとのものも含めた、すべての依存の表。
-    fn dep_tables(&self) -> impl Iterator<Item = &DepTables> {
-        std::iter::once(&self.deps).chain(self.target.values())
-    }
-}
-
 /// ワークスペースのルート。ワークスペースでなければ、そのパッケージのディレクトリ。
 struct Root {
     dir: PathBuf,
@@ -169,7 +193,7 @@ impl Root {
     /// `package.workspace` でこのルートを指しているもの)。
     fn path_deps(&self, dir: &Path, manifest: &Manifest) -> Result<Vec<PathBuf>> {
         let mut out = Vec::new();
-        for table in manifest.dep_tables() {
+        for table in &manifest.deps {
             for (alias, dep) in [&table.dependencies, &table.build, &table.dev]
                 .into_iter()
                 .flatten()
@@ -247,7 +271,7 @@ pub fn read(lock_path: &Path) -> Result<(Vec<DirectDep>, Vec<String>)> {
                 "{member}: Cargo.lock にこのパッケージがないので、依存を数えません(Cargo.lock が古いかもしれません)"
             ));
         }
-        for (alias, dep, kind) in manifest.dep_tables().flat_map(|t| {
+        for (alias, dep, kind) in manifest.deps.iter().flat_map(|t| {
             let of = |deps, kind| BTreeMap::iter(deps).map(move |(a, d)| (a, d, kind));
             of(&t.dependencies, DepKind::Prod)
                 .chain(of(&t.build, DepKind::Build))
@@ -842,7 +866,7 @@ patched = "1"
             (
                 "[package]\nname = \"app\"\n[dependencies]\nlog = 1\n",
                 ok.as_str(),
-                "依存は、版の文字列か",
+                "line 4, column 7",
             ),
             (
                 "[package]\nname = \"app\"\n[dependencies]\nlog = \"one\"\n",
