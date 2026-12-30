@@ -1,4 +1,5 @@
 mod badge;
+mod crates_io;
 mod fetch;
 mod lockfile;
 mod npm;
