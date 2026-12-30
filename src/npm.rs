@@ -152,6 +152,7 @@ fn to_releases(doc: Packument) -> Releases {
                 .and_then(|t| t.as_str())
                 .map(String::from),
             version,
+            yanked: false,
         })
         .collect();
     Releases {

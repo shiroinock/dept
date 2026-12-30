@@ -1,5 +1,6 @@
 //! ロックファイルから直接依存と、解決済みのバージョンを読む。
 
+mod cargo;
 mod npm;
 mod pnpm;
 
@@ -12,6 +13,8 @@ use std::path::{Path, PathBuf};
 pub enum DepKind {
     Prod,
     Optional,
+    /// Cargo の build-dependencies
+    Build,
     Dev,
 }
 
@@ -20,6 +23,7 @@ impl DepKind {
         match self {
             Self::Prod => "prod",
             Self::Optional => "optional",
+            Self::Build => "build",
             Self::Dev => "dev",
         }
     }
@@ -38,14 +42,16 @@ pub struct DirectDep {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
-    PackageLock,
-    PnpmLock,
+    Npm,
+    Pnpm,
+    Cargo,
 }
 
 impl Format {
-    const ALL: [(Self, &str); 2] = [
-        (Self::PnpmLock, "pnpm-lock.yaml"),
-        (Self::PackageLock, "package-lock.json"),
+    const ALL: [(Self, &str); 3] = [
+        (Self::Pnpm, "pnpm-lock.yaml"),
+        (Self::Npm, "package-lock.json"),
+        (Self::Cargo, "Cargo.lock"),
     ];
 
     pub fn file_name(self) -> &'static str {
@@ -72,13 +78,18 @@ impl Lockfile {
 }
 
 /// ファイルならその名前から形式を決め、ディレクトリなら対応するロックファイルを探す。
+///
+/// JS のロックファイルと Cargo.lock が並んでいれば、JS のほうにする(Cargo.lock に対応する前からの動きを変えない)。
 pub fn find(path: &Path) -> Result<(PathBuf, Format)> {
     if path.is_dir() {
-        let found: Vec<_> = Format::ALL
+        let mut found: Vec<_> = Format::ALL
             .iter()
             .map(|(f, name)| (path.join(name), *f))
             .filter(|(p, _)| p.is_file())
             .collect();
+        if found.len() > 1 {
+            found.retain(|(_, f)| *f != Format::Cargo);
+        }
         return match found.as_slice() {
             [one] => Ok(one.clone()),
             [] => bail!(
@@ -101,18 +112,68 @@ pub fn find(path: &Path) -> Result<(PathBuf, Format)> {
 }
 
 pub fn read(path: &Path) -> Result<Lockfile> {
+    let dir = path.is_dir();
     let (path, format) = find(path)?;
-    let text = std::fs::read_to_string(&path)
-        .with_context(|| format!("{} を読めませんでした", path.display()))?;
-    let (deps, warnings) = match format {
-        Format::PackageLock => npm::parse(&text),
-        Format::PnpmLock => pnpm::parse(&text),
+    let (deps, mut warnings) = match format {
+        Format::Npm => parse_file(&path, npm::parse)?,
+        Format::Pnpm => parse_file(&path, pnpm::parse)?,
+        // 隣の Cargo.toml も読むので、ファイルの場所を渡す
+        Format::Cargo => cargo::read(&path)?,
+    };
+    let cargo = path.with_file_name(Format::Cargo.file_name());
+    if dir && format != Format::Cargo && cargo.is_file() {
+        warnings.push(format!(
+            "{} は読んでいません。調べるには、このファイルを指定してください",
+            cargo.display()
+        ));
     }
-    .with_context(|| format!("{} を解析できませんでした", path.display()))?;
     Ok(Lockfile {
         path,
         format,
         deps,
         warnings,
     })
+}
+
+/// 直接依存と警告
+type Parsed = (Vec<DirectDep>, Vec<String>);
+
+fn parse_file(path: &Path, parse: fn(&str) -> Result<Parsed>) -> Result<Parsed> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("{} を読めませんでした", path.display()))?;
+    parse(&text).with_context(|| format!("{} を解析できませんでした", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// JS のロックファイルの隣に Cargo.lock があっても、これまでどおり JS のほうを読み、読まなかったことを知らせる
+    #[test]
+    fn a_cargo_lock_next_to_a_js_lockfile_changes_nothing() {
+        let dir = std::env::temp_dir().join(format!("dept-find-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        write("Cargo.lock", "version = 4\n");
+        assert_eq!(find(&dir).unwrap().1, Format::Cargo);
+
+        write(
+            "package-lock.json",
+            r#"{"lockfileVersion": 3, "packages": {"": {}}}"#,
+        );
+        let both = read(&dir).unwrap();
+        assert_eq!(both.format, Format::Npm);
+        assert!(
+            both.warnings.len() == 1 && both.warnings[0].contains("Cargo.lock"),
+            "{:?}",
+            both.warnings
+        );
+        // ファイルを指定したときは、それを選んだと分かっているので知らせない
+        let one = read(&dir.join("package-lock.json")).unwrap();
+        assert!(one.warnings.is_empty(), "{:?}", one.warnings);
+
+        write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
+        assert!(find(&dir).is_err(), "JS のものが 2 つあれば、選んでもらう");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
