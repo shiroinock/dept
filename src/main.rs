@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use badge::Thresholds;
 use fetch::Fetcher;
-use lockfile::{DepKind, DirectDep, Format};
+use lockfile::{DepKind, DirectDep, Format, Lockfile};
 use npm::NpmConfig;
 use registry::Releases;
 use score::{Lag, Weights};
@@ -121,6 +121,30 @@ struct Report {
     rows: Vec<Row>,
 }
 
+impl Cli {
+    fn fetcher(&self) -> Fetcher {
+        let cache_dir = if self.no_cache {
+            None
+        } else {
+            fetch::default_cache_dir()
+        };
+        Fetcher::new(
+            cache_dir,
+            Duration::from_secs(self.cache_ttl * 3600),
+            self.offline,
+        )
+    }
+}
+
+impl Report {
+    /// 調べられなかった依存と、そのわけ
+    fn error_messages(&self) -> impl Iterator<Item = String> {
+        self.rows
+            .iter()
+            .filter_map(|r| Some(format!("{}: {}", r.name, r.error.as_ref()?)))
+    }
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(code) => code,
@@ -133,62 +157,13 @@ fn main() -> ExitCode {
 
 fn run() -> Result<ExitCode> {
     let cli = Cli::parse();
-    let mut lock = lockfile::read(&cli.path)?;
+    let lock = lockfile::read(&cli.path)?;
     for w in &lock.warnings {
         eprintln!("warning: {w}");
     }
-    if cli.prod {
-        lock.deps.retain(|d| d.kind != DepKind::Dev);
-    }
-
-    let cache_dir = if cli.no_cache {
-        None
-    } else {
-        fetch::default_cache_dir()
-    };
-    let sources = Sources {
-        fetcher: Fetcher::new(
-            cache_dir,
-            Duration::from_secs(cli.cache_ttl * 3600),
-            cli.offline,
-        ),
-        registry: match lock.format {
-            Format::Npm | Format::Pnpm => Registry::Npm(NpmConfig::load(lock.project_dir())),
-            Format::Cargo => Registry::CratesIo,
-        },
-    };
-    let mut rows = evaluate_all(&sources, &lock.deps, cli.weights, cli.concurrency.max(1));
-    rows.sort_by(|a, b| {
-        b.score
-            .cmp(&a.score)
-            .then_with(|| a.name.cmp(&b.name))
-            .then_with(|| a.current.cmp(&b.current))
-    });
-
-    let lag = rows.iter().fold(Lag::default(), |acc, r| Lag {
-        major: acc.major + r.lag.major,
-        minor: acc.minor + r.lag.minor,
-        patch: acc.patch + r.lag.patch,
-    });
-    let report = Report {
-        lockfile: lock.path.display().to_string(),
-        format: lock.format.file_name(),
-        weights: cli.weights,
-        total: rows.iter().map(|r| r.score).sum(),
-        lag,
-        packages: rows.len(),
-        outdated: rows.iter().filter(|r| r.score > 0).count(),
-        errors: rows.iter().filter(|r| r.error.is_some()).count(),
-        libyear: rows.iter().filter_map(|r| r.libyear).sum(),
-        rows,
-    };
-
-    for r in report.rows.iter().filter(|r| r.error.is_some()) {
-        eprintln!(
-            "warning: {}: {}",
-            r.name,
-            r.error.as_deref().unwrap_or_default()
-        );
+    let report = score_lockfile(&cli, &cli.fetcher(), lock);
+    for w in report.error_messages() {
+        eprintln!("warning: {w}");
     }
 
     if let Some(path) = &cli.badge {
@@ -219,9 +194,43 @@ fn run() -> Result<ExitCode> {
     })
 }
 
+/// 1 つのロックファイルの直接依存を、レジストリと比べて点数にする。
+fn score_lockfile(cli: &Cli, fetcher: &Fetcher, mut lock: Lockfile) -> Report {
+    if cli.prod {
+        lock.deps.retain(|d| d.kind != DepKind::Dev);
+    }
+    let sources = Sources {
+        fetcher,
+        registry: match lock.format {
+            Format::Npm | Format::Pnpm => Registry::Npm(NpmConfig::load(lock.project_dir())),
+            Format::Cargo => Registry::CratesIo,
+        },
+    };
+    let mut rows = evaluate_all(&sources, &lock.deps, cli.weights, cli.concurrency.max(1));
+    rows.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.current.cmp(&b.current))
+    });
+
+    Report {
+        lockfile: lock.path.display().to_string(),
+        format: lock.format.file_name(),
+        weights: cli.weights,
+        total: rows.iter().map(|r| r.score).sum(),
+        lag: rows.iter().fold(Lag::default(), |acc, r| acc + r.lag),
+        packages: rows.len(),
+        outdated: rows.iter().filter(|r| r.score > 0).count(),
+        errors: rows.iter().filter(|r| r.error.is_some()).count(),
+        libyear: rows.iter().filter_map(|r| r.libyear).sum(),
+        rows,
+    }
+}
+
 /// リリース一覧の取り先。
-struct Sources {
-    fetcher: Fetcher,
+struct Sources<'a> {
+    fetcher: &'a Fetcher,
     registry: Registry,
 }
 
@@ -230,11 +239,11 @@ enum Registry {
     CratesIo,
 }
 
-impl Sources {
+impl Sources<'_> {
     fn releases(&self, dep: &DirectDep) -> Result<Option<Releases>> {
         match &self.registry {
-            Registry::Npm(cfg) => npm::releases(&self.fetcher, cfg, &dep.name),
-            Registry::CratesIo => crates_io::releases(&self.fetcher, &dep.name),
+            Registry::Npm(cfg) => npm::releases(self.fetcher, cfg, &dep.name),
+            Registry::CratesIo => crates_io::releases(self.fetcher, &dep.name),
         }
     }
 }
