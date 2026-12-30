@@ -41,6 +41,8 @@ struct LockedPackage {
     /// `名前`、`名前 版`、`名前 版 (source)` のどれか。区別が付く範囲で短く書かれる
     #[serde(default)]
     dependencies: Vec<String>,
+    /// `[replace]` で差し替えた先。元の crates.io の記録に付く
+    replace: Option<String>,
 }
 
 type Deps = BTreeMap<String, Dep>;
@@ -306,6 +308,9 @@ pub fn read(lock_path: &Path) -> Result<(Vec<DirectDep>, Vec<String>)> {
                 .with_context(|| format!("{alias} の版の指定 {req:?} を解釈できません"))
                 .with_context(context)?;
             match lock.pick(locked, name, &parsed) {
+                Picked::One(LockedPackage {
+                    replace: Some(to), ..
+                }) => warn(outside_registry(alias, to)),
                 Picked::One(p) => match p.source.as_deref() {
                     Some(s) if CRATES_IO.contains(&s) => {
                         let kind = if dep.optional && kind == DepKind::Prod {
@@ -798,6 +803,35 @@ patched = "1"
             .map(|w| w.split(':').next().unwrap())
             .collect();
         assert_eq!(of, vec!["corp", "g", "local", "patched"], "{warnings:?}");
+    }
+
+    /// `[replace]` で差し替えたものは、元の crates.io の記録が残っていても数えない
+    #[test]
+    fn skips_replaced_packages() {
+        let locked = lock(&[
+            (
+                "app",
+                "0.1.0",
+                "",
+                &["log 0.4.22 (registry+https://github.com/rust-lang/crates.io-index)"],
+            ),
+            ("log", "0.4.22", "", &[]),
+        ]) + &format!(
+            "\n[[package]]\nname = \"log\"\nversion = \"0.4.22\"\nsource = {CRATES:?}\nreplace = \"log 0.4.22\"\n"
+        );
+        let p = Project::new(&[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlog = \"0.4\"\n\n[replace]\n\"log:0.4.22\" = { path = \"vendor/log\" }\n",
+            ),
+            ("Cargo.lock", &locked),
+        ]);
+        let (deps, warnings) = p.deps();
+        assert!(deps.is_empty(), "{deps:?}");
+        assert!(
+            warnings.len() == 1 && warnings[0].starts_with("log:"),
+            "{warnings:?}"
+        );
     }
 
     #[test]
