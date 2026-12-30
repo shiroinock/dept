@@ -160,6 +160,9 @@ Cargo では:
 - Cargo:crates.io の [sparse index](https://doc.rust-lang.org/cargo/reference/registry-index.html)(`https://index.crates.io/`)。
   公開日も index の `pubtime` から取るので、crates.io の API は使わない。`pubtime` が無い版があれば、その依存の libyear は出さない。
 
+HTTPS 通信では、OS に登録されたルート証明書を使ってサーバー証明書を検証する。
+ルート証明書を 1 件も読み込めない場合は、組み込みの一覧(webpki-roots)を使う。
+
 取った結果は、必要なフィールドだけを `$XDG_CACHE_HOME/dept/`(未設定なら `~/.cache/dept/`)にキャッシュする。
 429 / 5xx と接続エラーは指数バックオフで再試行する。
 
