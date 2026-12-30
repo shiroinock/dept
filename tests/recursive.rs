@@ -398,6 +398,67 @@ fn a_tracked_directory_replaced_by_a_symlink_is_not_read() {
     }
 }
 
+/// 調べられなかったものを黙って外すと、低すぎるスコアのバッジを置いてしまう
+#[cfg(unix)]
+#[test]
+fn a_tracked_lockfile_without_permission_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = tauri();
+    p.write("secret/package-lock.json", &npm("left"));
+    p.git(&["init", "-q"]);
+    p.git(&["add", "."]);
+    let secret = p.root().join("secret");
+    let chmod = |mode| {
+        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    chmod(0o000);
+    if secret.join("package-lock.json").symlink_metadata().is_ok() {
+        eprintln!("root では権限の誤りを起こせないので、確かめていません");
+        return;
+    }
+    let out = p.dept("", &["--recursive", "--json"]);
+    let excluded = p.dept("", &["--recursive", "--json", "--exclude", "secret/**"]);
+    // 失敗しても、一時ディレクトリを消せるように戻しておく
+    chmod(0o755);
+
+    let v: Value = serde_json::from_str(&out.stdout).unwrap();
+    assert_eq!(v["errors"], 1, "{v}");
+    assert_eq!(v["failed"][0]["path"], "secret/package-lock.json");
+    assert!(
+        out.stderr.contains("warning: secret/package-lock.json: ")
+            && out.stderr.contains("Permission denied"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(totals(&v), [("js", 78), ("rust", 133)]);
+
+    // 外したものは、読めなくても数えない
+    let v: Value = serde_json::from_str(&excluded.stdout).unwrap();
+    assert_eq!(v["errors"], 0, "{v}");
+    assert_eq!(excluded.stderr, "");
+}
+
+/// 作業ツリーで消したものは、読めなかったのではなく、もう無いもの。数えも、知らせもしない
+#[test]
+fn deleted_tracked_lockfiles_are_not_errors() {
+    let p = tauri();
+    p.write("a/package-lock.json", &npm("left"));
+    p.write("b/package-lock.json", &npm("left"));
+    p.write("c/package-lock.json", &npm("left"));
+    p.git(&["init", "-q"]);
+    p.git(&["add", "."]);
+    std::fs::remove_file(p.root().join("a/package-lock.json")).unwrap();
+    std::fs::remove_dir_all(p.root().join("b")).unwrap();
+    // ディレクトリを、同じ名前のファイルに置き換えた
+    std::fs::remove_dir_all(p.root().join("c")).unwrap();
+    p.write("c", "");
+    let out = p.dept("", &["--recursive", "--json"]);
+    assert_eq!(out.stderr, "");
+    let v: Value = serde_json::from_str(&out.stdout).unwrap();
+    assert_eq!(paths(&v), ["pnpm-lock.yaml", "src-tauri/Cargo.lock"]);
+    assert_eq!(v["errors"], 0, "{v}");
+}
+
 #[test]
 fn workspace_members_are_counted_once() {
     let workspace = "[workspace]\nmembers = [\"crates/*\"]\n";

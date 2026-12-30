@@ -120,7 +120,7 @@ fn tracked(dir: &Path) -> Result<Option<BTreeSet<PathBuf>>> {
     ))
 }
 
-/// git の一覧にある `rel` が、作業ツリーにファイルとしてあるか。
+/// git の一覧にある `rel` が、作業ツリーにファイルとしてあるか。あるかどうか分からなければ true。
 ///
 /// 消したファイルとシンボリックリンクは除く。途中のディレクトリがリンクに置き換わっていれば、
 /// その先はリポジトリの中のものではないので、上から 1 段ずつ見る(`dir` そのものはリンクでもよい)。
@@ -133,7 +133,14 @@ fn in_worktree(dir: &Path, rel: &Path) -> bool {
         match path.symlink_metadata() {
             Ok(m) if last && m.is_file() => {}
             Ok(m) if !last && m.is_dir() => {}
-            _ => return false,
+            Ok(_) => return false,
+            // 作業ツリーで消したもの(NotADirectory は、途中のディレクトリをファイルに置き換えたとき)。
+            // 読めなかったのではなく、いまのリポジトリに無いので、数えない
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                return false;
+            }
+            // 権限の誤りなど。黙って外すとスコアが低く出るので、残しておいて、読むときの失敗として数える
+            Err(_) => return true,
         }
     }
     true
