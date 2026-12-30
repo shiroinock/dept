@@ -111,3 +111,33 @@ fn a_missing_crate_fails_the_license_check() {
         }
     }
 }
+
+/// 配る実行ファイルを作る Rust の版(release.yml)が、一覧に載せた標準ライブラリの版と同じか
+#[test]
+fn the_release_is_built_with_the_listed_rust() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/release.yml");
+    let Ok(workflow) = std::fs::read_to_string(&path) else {
+        // nix のビルドの中には .github が無い。cargo test を直に動かす CI のほうで見る
+        assert!(
+            std::env::var_os("NIX_BUILD_TOP").is_some(),
+            "{} が無い",
+            path.display()
+        );
+        return;
+    };
+    let list = license_list();
+    let entries = entries(&list);
+    let listed = entries
+        .keys()
+        .find_map(|name| name.strip_prefix("rust-std "))
+        .unwrap();
+    let used: Vec<_> = workflow
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("toolchain: "))
+        .map(|value| value.split(" #").next().unwrap().trim_matches('"'))
+        .collect();
+    assert_eq!(
+        used, [listed; 2],
+        "release.yml の toolchain と、一覧の rust-std の版が違う"
+    );
+}

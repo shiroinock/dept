@@ -240,7 +240,8 @@ nix run .#update-licenses
 ```
 
 許すライセンスは `scripts/third-party-licenses.py` の `ALLOWED` にあり、それ以外しか選べない部品があると、作り直すところで落ちる。
-標準ライブラリの分は `flake.nix` の `rustSrc` の版で作るので、リリースに使う Rust の stable が上がったら、そこも上げる。
+リリースに使う Rust の版は、`release.yml` の `toolchain` と `flake.nix` の `rustSrc` に、同じものを書く。上げるときは両方を変えて、
+一覧を作り直す(違っていれば `cargo test` が落ちる)。
 
 ### リリース
 

@@ -49,7 +49,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
-          toolchain: stable
+          toolchain: "1.100.1" # flake.nix の rustSrc とそろえる(tests/licenses.rs が見る)
           targets: ${{ matrix.target }}
       - run: cargo build --release --locked --target "$TARGET"
       - name: package
@@ -78,7 +78,7 @@ jobs:
           merge-multiple: true
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
-          toolchain: stable
+          toolchain: "1.100.1" # flake.nix の rustSrc とそろえる(tests/licenses.rs が見る)
       - name: SBOM(CycloneDX)
         run: |
           cargo install --locked cargo-cyclonedx --version 0.5.10
