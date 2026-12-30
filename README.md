@@ -56,7 +56,7 @@ total: 78  (major 1 × 30 + minor 4 × 3 + patch 36 × 1)
 ```
 
 1 つのリポジトリにロックファイルが複数あるとき(Tauri のアプリの `pnpm-lock.yaml` と `src-tauri/Cargo.lock` など)は、
-`--recursive` で全部見つけて、1 つずつ点数にする。`--recursive` と `--exclude` は、v0.3.1 の次のリリースから使える。
+`--recursive` で全部見つけて、1 つずつ点数にする。`--recursive` と `--exclude` は、v0.4.0 から使える。
 
 ```bash
 dept --recursive --exclude 'spikes/**' path/to/repo
@@ -171,7 +171,7 @@ jobs:
 
 - アクションは、自分と同じバージョンの dept をリリースから取る。来歴の attestation を確かめてから使う。
   タグを付けたコミット(リリース)に固定して使う。
-- 入力 `recursive` と `exclude` が使えるのは、v0.3.1 の次のリリースから。それ以前のリリースのコミットを `uses` に書くと、
+- 入力 `recursive` と `exclude` が使えるのは、v0.4.0 から。それより前のリリースのコミットを `uses` に書くと、
   その `action.yml` はこの 2 つの入力を知らないので、渡してもこれまでどおり 1 つのロックファイルだけを点数にする。
   次のリリースが要ると出して失敗するのは、この 2 つの入力に対応した `action.yml` に `recursive: true` か `exclude` を指定し、
   取ってきた dept が `--recursive` を知らないときだけ。
