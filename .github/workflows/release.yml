@@ -49,14 +49,11 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
-          toolchain: stable
+          toolchain: "1.100.1" # flake.nix の rustSrc とそろえる(tests/licenses.rs が見る)
           targets: ${{ matrix.target }}
       - run: cargo build --release --locked --target "$TARGET"
       - name: package
-        run: |
-          mkdir -p staging dist
-          cp "target/$TARGET/release/dept" README.md staging/
-          tar -czf "dist/dept-$TARGET.tar.gz" -C staging .
+        run: scripts/package.sh "$TARGET" "target/$TARGET/release/dept" dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dept-${{ matrix.target }}
@@ -81,7 +78,7 @@ jobs:
           merge-multiple: true
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
-          toolchain: stable
+          toolchain: "1.100.1" # flake.nix の rustSrc とそろえる(tests/licenses.rs が見る)
       - name: SBOM(CycloneDX)
         run: |
           cargo install --locked cargo-cyclonedx --version 0.5.10
