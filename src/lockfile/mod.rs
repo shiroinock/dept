@@ -40,6 +40,23 @@ pub struct DirectDep {
     pub kind: DepKind,
 }
 
+/// 点数をまとめる単位。並びは、バッジやレポートに出す順。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Toolchain {
+    Js,
+    Rust,
+}
+
+impl Toolchain {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Js => "js",
+            Self::Rust => "rust",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Npm,
@@ -60,6 +77,13 @@ impl Format {
             .find(|(f, _)| *f == self)
             .map(|(_, n)| *n)
             .unwrap_or_default()
+    }
+
+    pub fn toolchain(self) -> Toolchain {
+        match self {
+            Self::Npm | Self::Pnpm => Toolchain::Js,
+            Self::Cargo => Toolchain::Rust,
+        }
     }
 }
 

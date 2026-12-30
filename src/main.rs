@@ -17,7 +17,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use badge::Thresholds;
+use badge::{Segment, Thresholds};
 use fetch::Fetcher;
 use lockfile::{DepKind, DirectDep, Format, Lockfile};
 use npm::NpmConfig;
@@ -161,13 +161,21 @@ fn run() -> Result<ExitCode> {
     for w in &lock.warnings {
         eprintln!("warning: {w}");
     }
+    let toolchain = lock.format.toolchain();
     let report = score_lockfile(&cli, &cli.fetcher(), lock);
     for w in report.error_messages() {
         eprintln!("warning: {w}");
     }
 
     if let Some(path) = &cli.badge {
-        let svg = badge::render(&cli.badge_label, report.total, cli.badge_colors);
+        let svg = badge::render(
+            &cli.badge_label,
+            &[Segment {
+                name: toolchain.as_str(),
+                score: report.total,
+            }],
+            cli.badge_colors,
+        );
         std::fs::write(path, svg).with_context(|| format!("{} に書けません", path.display()))?;
     }
 
