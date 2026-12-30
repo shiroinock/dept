@@ -6,15 +6,21 @@ use std::fmt::Write;
 
 use crate::{Report, Row};
 
+const ABOUT: &str = "依存ライブラリが最新版からどれだけ遅れているか。最新版までに出たリリースを major / minor / patch に分けて数え、重みを掛けて足したもの([スコアの定義](https://github.com/shiroinock/dept#スコアの定義))。";
+
+const FOOTER: &str = "\n---\n\n[dept](https://github.com/shiroinock/dept) で作成\n";
+
 pub fn markdown(report: &Report) -> String {
-    let mut s = String::new();
+    let mut s = format!("# dept: {}\n\n{ABOUT}\n\n", report.total);
+    lockfile(&mut s, report, "##");
+    s.push_str(FOOTER);
+    s
+}
+
+/// 1 つのロックファイルの合計と表。`heading` は中の見出しの `#`。
+fn lockfile(s: &mut String, report: &Report, heading: &str) {
     let w = report.weights;
     let l = report.lag;
-    let _ = writeln!(s, "# dept: {}\n", report.total);
-    let _ = writeln!(
-        s,
-        "依存ライブラリが最新版からどれだけ遅れているか。最新版までに出たリリースを major / minor / patch に分けて数え、重みを掛けて足したもの([スコアの定義](https://github.com/shiroinock/dept#スコアの定義))。\n"
-    );
     let _ = writeln!(
         s,
         "- 合計 **{}** = major {} × {} + minor {} × {} + patch {} × {}",
@@ -62,8 +68,9 @@ pub fn markdown(report: &Report) -> String {
 
     let errors: Vec<&Row> = report.rows.iter().filter(|r| r.error.is_some()).collect();
     if !errors.is_empty() {
-        s.push_str(
-            "\n## 調べられなかった依存\n\n| PACKAGE | CURRENT | 理由 |\n| --- | --- | --- |\n",
+        let _ = writeln!(
+            s,
+            "\n{heading} 調べられなかった依存\n\n| PACKAGE | CURRENT | 理由 |\n| --- | --- | --- |"
         );
         for r in errors {
             let _ = writeln!(
@@ -98,9 +105,6 @@ pub fn markdown(report: &Report) -> String {
         }
         s.push_str("\n</details>\n");
     }
-
-    s.push_str("\n---\n\n[dept](https://github.com/shiroinock/dept) で作成\n");
-    s
 }
 
 fn name(r: &Row) -> String {
