@@ -58,7 +58,17 @@ pub fn lockfiles(dir: &Path, exclude: &[Pattern]) -> Result<Found> {
     let any = !all.is_empty();
     let lockfiles: Vec<_> = all
         .into_iter()
-        .filter(|p| !exclude.iter().any(|e| matches(e, p)))
+        .filter(|p| {
+            let excluded = exclude.iter().any(|e| matches(e, p));
+            if excluded && p.to_str().is_none() {
+                // 全部外れて Found を返せないときにも知らせる。
+                eprintln!(
+                    "warning: {}: UTF-8 でないバイトを U+FFFD に置き換えて照合し、--exclude で外しました",
+                    p.display()
+                );
+            }
+            !excluded
+        })
         .collect();
     if lockfiles.is_empty() {
         let why = if any {

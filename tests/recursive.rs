@@ -459,6 +459,27 @@ fn deleted_tracked_lockfiles_are_not_errors() {
     assert_eq!(v["errors"], 0, "{v}");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn excluding_a_name_that_is_not_utf8_is_warned() {
+    use std::os::unix::ffi::OsStrExt;
+    let p = tauri();
+    let bad = std::ffi::OsStr::from_bytes(b"old-\xff");
+    write(&p.root().join(bad).join("package-lock.json"), &npm("left"));
+    let shown = "old-\u{fffd}/package-lock.json";
+    p.write(shown, &npm("left"));
+
+    let out = p.dept("", &["--recursive", "--json", "--exclude", shown]);
+    let v: Value = serde_json::from_str(&out.stdout).unwrap();
+    assert_eq!(paths(&v), ["pnpm-lock.yaml", "src-tauri/Cargo.lock"]);
+    assert_eq!(
+        out.stderr,
+        format!(
+            "warning: {shown}: UTF-8 でないバイトを U+FFFD に置き換えて照合し、--exclude で外しました\n"
+        )
+    );
+}
+
 /// macOS のファイルシステムは、UTF-8 でない名前を作らせない
 #[cfg(target_os = "linux")]
 #[test]
@@ -479,7 +500,10 @@ fn non_utf8_directories_can_be_excluded() {
         // 2 つめは、dept が出したパスをそのまま写したもの
         for glob in ["old-*/**", shown] {
             let out = p.dept("", &["--recursive", "--json", "--exclude", glob]);
-            assert_eq!(out.stderr, "", "{glob}");
+            assert!(
+                out.stderr.contains(&format!("warning: {shown}: ")),
+                "{glob}"
+            );
             let v: Value = serde_json::from_str(&out.stdout).unwrap();
             assert_eq!(
                 paths(&v),
