@@ -55,14 +55,58 @@ total: 78  (major 1 × 30 + minor 4 × 3 + patch 36 × 1)
 2 / 3 packages outdated, 3.4 libyears
 ```
 
+1 つのリポジトリにロックファイルが複数あるとき(Tauri のアプリの `pnpm-lock.yaml` と `src-tauri/Cargo.lock` など)は、
+`--recursive` で全部見つけて、1 つずつ点数にする。
+
+```bash
+dept --recursive --exclude 'spikes/**' path/to/repo
+```
+
+```
+== pnpm-lock.yaml ==
+SCORE  PACKAGE         CURRENT  LATEST  MAJ  MIN  PAT  LIBYEAR  KIND
+   43  react-arborist  4.1.2    5.3.4     1    3    4      0.1  prod
+    1  vite            8.4.5    8.4.6     0    0    1      0.0  dev
+
+total: 44  (major 1 × 30 + minor 3 × 3 + patch 5 × 1)
+2 / 16 packages outdated, 0.1 libyears
+
+== src-tauri/Cargo.lock ==
+SCORE  PACKAGE                CURRENT  LATEST  MAJ  MIN  PAT  LIBYEAR  KIND
+   30  notify-debouncer-full  0.7.0    0.8.0     1    0    0      0.8  prod
+    3  async-trait            0.1.92   0.1.95    0    0    3      0.4  prod
+    1  lru                    0.19.2   0.19.3    0    0    1      0.1  prod
+    1  reqwest                0.13.5   0.13.6    0    0    1      0.3  prod
+    1  tokio                  1.55.0   1.55.1    0    0    1      0.0  prod
+
+total: 36  (major 1 × 30 + minor 0 × 3 + patch 6 × 1)
+5 / 16 packages outdated, 1.6 libyears
+
+js total: 44  (major 1 × 30 + minor 3 × 3 + patch 5 × 1), 2 / 16 packages outdated, 0.1 libyears
+rust total: 36  (major 1 × 30 + minor 0 × 3 + patch 6 × 1), 5 / 16 packages outdated, 1.6 libyears
+```
+
+- 合計はツールチェーンごと(`pnpm-lock.yaml` と `package-lock.json` は js、`Cargo.lock` は rust)に出し、またいだ合計は出さない。
+- git のリポジトリなら、git で管理しているファイルだけを見る。git が無いかリポジトリでなければディレクトリをたどり、
+  `node_modules`・`target`・`.git` の中は見ない。シンボリックリンクはたどらず、git のサブモジュールの中も見ない。
+- 上のロックファイルのワークスペースのメンバーに残っているロックファイルは、二重に数えないよう外し、警告を出す。
+  `package-lock.json` はルートの依存しか数えないので、そのメンバーにあるロックファイルは外さず、別に数える。
+- `--exclude` の glob は、渡したディレクトリからの相対パスに当てる。`*` は `/` をまたがず、`**` はまたぐ。
+- 読めないロックファイルがあっても、ほかの結果は出す。全部読めないか、1 つも見つからなければ終了コード 1。
+- `--json` は別の形になる。`mode` が `"recursive"` で(`--recursive` を付けないときは `mode` が無い)、
+  `toolchains`(ツールチェーンごとの合計)、`lockfiles`(ロックファイルごとの結果。いつもの JSON に `path` と `toolchain` を足したもの)、
+  `failed`(読めなかったロックファイル)、`errors`(調べられなかった依存と、読めなかったロックファイルの数)を持つ。
+
 | オプション | 説明 |
 | --- | --- |
 | `[PATH]` | ロックファイルか、それを含むディレクトリ(既定は `.`) |
+| `--recursive` | ディレクトリの下のロックファイルを全部見つけて、1 つずつ点数にする |
+| `--exclude GLOB` | `--recursive` で外すロックファイル(何度でも書ける)。何にも当たらなければ警告を出す |
 | `--weights 30,3,1` | 重み(MAJOR,MINOR,PATCH) |
 | `--prod` | devDependencies(Cargo では dev-dependencies)を除く |
 | `--json` | JSON で出力する(CI で保存して推移を見る用) |
 | `--all` / `--top N` | 最新の依存も表示する / 表示件数を絞る |
-| `--fail-over N` | 合計スコアが N を超えたら終了コード 2 |
+| `--fail-over N` | 合計スコアが N を超えたら終了コード 2。`--recursive` では、どれか 1 つのツールチェーンの合計が超えたら |
 | `--badge FILE` | README に貼るバッジ(SVG)を書く |
 | `--report FILE` | どの依存がどれだけ遅れているかの Markdown のレポートを書く |
 | `--badge-label dept` | バッジの左側の文字 |
@@ -75,6 +119,12 @@ total: 78  (major 1 × 30 + minor 4 × 3 + patch 36 × 1)
 
 GitHub Actions で dept を定期的に走らせ、スコアのバッジを README に出せる。
 バッジの SVG は dept が自分で作り、shields.io などの外部サービスは使わない。
+
+| | |
+| --- | --- |
+| 1 つのロックファイルか、ツールチェーンが 1 つ | ![dept: 36](docs/badges/single.svg) |
+| `--recursive` で、ツールチェーンが 2 つ | ![dept: js 44, rust 36](docs/badges/multi.svg) |
+| 色は、区切りごとに `--badge-colors` の境目で付ける | ![dept: js 956, rust 6](docs/badges/colors.svg) |
 
 ```yaml
 # .github/workflows/dept.yml
@@ -106,6 +156,8 @@ jobs:
       - uses: shiroinock/dept@<sha> # v0.2.0
         # with:
         #   path: .              # ロックファイルか、それを含むディレクトリ
+        #   recursive: true      # path の下のロックファイルを全部、ツールチェーンごとに点数にする
+        #   exclude: spikes/**   # recursive で外すロックファイル(glob を空白で区切る)
         #   args: --prod         # dept に渡す追加の引数
         #   allow-errors: false  # 調べられなかった依存があっても置くか
         #   branch: dept-badge   # 置き先。空にすると push しない
@@ -121,10 +173,10 @@ jobs:
   タグを付けたコミット(リリース)に固定して使う。
 - `dept-badge` ブランチに `dept.svg`、`dept.md`、`dept.json` を置く。レポートはジョブのサマリーにも出す。ブランチは毎回 1 コミットに置き換え、中身が変わらなければ push しない。
 - `raw.githubusercontent.com` を使うので、公開リポジトリ向け。
-- 調べられなかった依存(レジストリのエラーなど)があると、スコアが低く出るので、push せずに失敗にする。
+- 調べられなかった依存(レジストリのエラーなど)や、`recursive` で読めなかったロックファイルがあると、スコアが低く出るので、push せずに失敗にする。
   見つからない非公開パッケージなどがあって構わないなら `allow-errors: true` にする。
 - `args` に `--fail-over N` を渡すと、バッジを置いたあとでジョブを失敗にする。
-- 出力:`score`(合計スコア)、`dir`(`dept.svg`、`dept.md`、`dept.json` を置いたディレクトリ)。
+- 出力:`score`(合計スコア。`recursive` のときは空)、`scores`(`recursive` のときの、ツールチェーンごとの合計。`{"js":78,"rust":133}` のような JSON)、`dir`(`dept.svg`、`dept.md`、`dept.json` を置いたディレクトリ)。
 - 対応するランナーは Linux(x64 / ARM64)と macOS(ARM64)。
 
 ## 対応状況
@@ -136,6 +188,7 @@ jobs:
 | `Cargo.lock`(version 4 まで) | パッケージか、ワークスペースの各メンバーの直接依存 |
 
 - ディレクトリを渡すと、上のロックファイルを探す。`pnpm-lock.yaml` と `package-lock.json` の両方があるときはファイルを指定する。そのどちらかの隣に `Cargo.lock` があるときは JS のほうを読み、`Cargo.lock` を読んでいないことを警告に出す。
+  `--recursive` を付けると、並んでいるものも全部、別々に点数にする。
 - ワークスペース内のパッケージ(`link:`)、`file:`・tarball・git から入れている依存は対象外。
 - エイリアス(`npm:other@^1`)は実際のパッケージ名で調べる。
 - モノレポで同じパッケージの同じバージョンが複数の importer にあれば 1 行にまとめる。
