@@ -111,9 +111,10 @@ fn tracked(dir: &Path) -> Result<Option<BTreeSet<PathBuf>>> {
         bail!("git ls-files が失敗しました: {}", stderr.trim());
     }
     Ok(Some(
-        String::from_utf8_lossy(&output.stdout)
-            .split('\0')
-            .map(PathBuf::from)
+        output
+            .stdout
+            .split(|b| *b == 0)
+            .map(path_from_git)
             // 消したファイル、シンボリックリンク、サブモジュールは除く
             .filter(|p| {
                 is_lockfile(p)
@@ -124,6 +125,18 @@ fn tracked(dir: &Path) -> Result<Option<BTreeSet<PathBuf>>> {
             })
             .collect(),
     ))
+}
+
+/// UTF-8 でない名前のディレクトリの下も読めるよう、バイト列のまま扱う。
+#[cfg(unix)]
+fn path_from_git(bytes: &[u8]) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::OsStr::from_bytes(bytes).into()
+}
+
+#[cfg(not(unix))]
+fn path_from_git(bytes: &[u8]) -> PathBuf {
+    String::from_utf8_lossy(bytes).as_ref().into()
 }
 
 /// `root` の下の `rel` をたどる。
